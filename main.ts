@@ -7,7 +7,7 @@
 // output directory:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-game.ts';
@@ -15,6 +15,32 @@ import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-g
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
+// Fail loudly before handing anything in if the entry shape is wrong: the
+// grader only ever sees /output, so a missing game page or a screenshot set
+// outside the 3-4 image rule would otherwise surface as a silent invalid.
+function assertEntryShape(root: string): void {
+  const problems: string[] = [];
+  if (!existsSync(join(root, 'game', 'index.html'))) problems.push('game/index.html is missing');
+  for (const mod of ['main.js', 'cards.js', 'audio.js']) {
+    if (!existsSync(join(root, 'game', 'src', mod))) problems.push(`game/src/${mod} is missing`);
+  }
+  const shotsDir = join(root, 'screenshots');
+  const shots = existsSync(shotsDir)
+    ? readdirSync(shotsDir).filter((name) => /\.(png|jpe?g)$/i.test(name))
+    : [];
+  if (shots.length < 3 || shots.length > 4) {
+    problems.push(`screenshots/ holds ${shots.length} images, the entry needs 3 or 4`);
+  }
+  for (const name of shots) {
+    const { size } = statSync(join(shotsDir, name));
+    if (size > 262144) problems.push(`screenshots/${name} is ${size} bytes, over the 256 KiB cap`);
+  }
+  if (problems.length > 0) {
+    throw new Error(`Emberfall entry is not hand-in ready:\n- ${problems.join('\n- ')}`);
+  }
+}
+
+assertEntryShape(here);
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
